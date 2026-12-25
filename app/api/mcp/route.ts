@@ -125,7 +125,12 @@ const mcpHandler = pipeline(
 );
 
 async function handleMcpRequest(request: Request) {
-  return mcpHandler(request);
+  try {
+    return await mcpHandler(request);
+  } catch (error) {
+    console.error('MCP middleware failed', error);
+    return Response.json({ error: 'MCP request failed.' }, { status: 500 });
+  }
 }
 
 export const GET = handleMcpRequest;
