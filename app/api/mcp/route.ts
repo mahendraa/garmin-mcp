@@ -118,7 +118,10 @@ const mcpHandler = pipeline(
     }),
     withSupabase({ auth: 'user' }),
   ],
-  async (request, { supabase }) => createMcpHandler(() => buildServer(supabase)).fetch(request),
+  async (request, { supabase }) =>
+    createMcpHandler(() => buildServer(supabase), {
+      onerror: (error) => console.error('MCP request failed', error),
+    }).fetch(request),
 );
 
 async function handleMcpRequest(request: Request) {
