@@ -107,14 +107,13 @@ function buildServer(supabase: any) {
   return server;
 }
 
-const publicOrigin = process.env.MCP_PUBLIC_URL;
 const supabaseUrl = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
-if (!publicOrigin || !supabaseUrl) throw new Error('Set MCP_PUBLIC_URL and SUPABASE_URL before starting Garmin MCP.');
+if (!supabaseUrl) throw new Error('Set SUPABASE_URL before starting Garmin MCP.');
 
 const mcpHandler = pipeline(
   [
     withOAuthProtectedResource({
-      resourceServer: `${publicOrigin.replace(/\/$/, '')}/api/mcp`,
+      resourceServer: (request) => `${new URL(request.url).origin}/api/mcp`,
       authorizationServer: fromSupabaseUrl(supabaseUrl),
     }),
     withSupabase({ auth: 'user' }),

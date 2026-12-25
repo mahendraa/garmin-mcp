@@ -21,7 +21,7 @@ The MCP endpoint is `http://localhost:3000/api/mcp`. Supabase OAuth Server must 
 
 ## Vercel and Supabase setup
 
-1. Create a dedicated Vercel project from this repository and deploy it. Set the three public Supabase environment values above in Vercel, along with `MCP_PUBLIC_URL` set to the deployed origin, without a trailing slash. Redeploy after changing environment values.
+1. Create a dedicated Vercel project from this repository and deploy it. Set the Supabase project URL and public anon/publishable key in Vercel for both browser and server variable names above. The MCP OAuth metadata derives its public endpoint origin from the incoming Vercel request.
 2. In Supabase Dashboard → Authentication → OAuth Server, enable OAuth 2.1 and Dynamic Client Registration. Set the authorization path to `/oauth/consent` and the Site URL to the exact Vercel origin.
 3. Confirm the Supabase project uses an asymmetric JWT signing key (ES256 or RS256), as required by the server middleware.
 4. Add `https://<your-vercel-domain>/oauth/consent` to the Supabase project's allowed redirect URLs if the dashboard requires it.
@@ -37,4 +37,3 @@ When enabling Dynamic Client Registration, review the OAuth clients and grants i
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Public anon/publishable key for browser sign-in |
 | `SUPABASE_URL` | Same Supabase project URL for server middleware |
 | `SUPABASE_ANON_KEY` | Same public anon/publishable key for server middleware |
-| `MCP_PUBLIC_URL` | Canonical public origin used in MCP OAuth metadata |
