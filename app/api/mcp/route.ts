@@ -92,7 +92,7 @@ function buildServer(supabase: any) {
 
   server.registerTool('get_run_details', {
     title: 'Get detailed run data',
-    description: 'Use for in-depth analysis of a run. With no date, gets the latest non-ignored run; with a date, gets the latest non-ignored run on that watch-local date. Returns decoded FIT session and lap fields with units, plus a page of timestamped sensor/GPS records. Fetch more pages by increasing records_offset until it reaches records_total.',
+    description: 'Use for in-depth analysis of a run. With no date, gets the latest non-ignored run; with a date, gets the latest non-ignored run on that watch-local date. Returns decoded FIT session and lap fields with units, Garmin HR time-in-zone data and thresholds when present, plus a page of timestamped sensor/GPS records. Fetch more pages by increasing records_offset until it reaches records_total.',
     inputSchema: z.object({
       date: z.string().refine(validLocalDate, 'Use a valid date in YYYY-MM-DD format').optional(),
       records_offset: z.number().int().min(0).default(0),
@@ -125,6 +125,57 @@ function buildServer(supabase: any) {
     const laps = messages.filter((message) => message.type === 'lap').map(values);
     const sessions = messages.filter((message) => message.type === 'session').map(values);
     const other = messages.filter((message) => !['record', 'lap', 'session'].includes(message.type));
+    const field = (message: FitMessage, name: string, number: number) =>
+      message.fields.find((item) => item.name === name || item.name === `unknown_${number}`);
+    const numericArray = (value: unknown) => Array.isArray(value)
+      ? value.map(Number).filter((number) => Number.isFinite(number))
+      : [];
+    const timeInZone = messages.find((message) => {
+      if (!['time_in_zone', 'unknown_216'].includes(message.type)) return false;
+      const reference = field(message, 'reference_mesg', 0)?.value;
+      const index = field(message, 'reference_index', 1)?.value;
+      return (reference === 'session' || reference === 18) && Number(index ?? 0) === 0;
+    });
+    let heartRateZones = null;
+    if (timeInZone) {
+      const timeField = field(timeInZone, 'time_in_hr_zone', 2);
+      const boundaryField = field(timeInZone, 'hr_zone_high_boundary', 6);
+      const timeValues = numericArray(timeField?.value);
+      const boundaries = numericArray(boundaryField?.value);
+      const zoneTarget = messages.find((message) => message.type === 'zones_target');
+      const maxHr = Number(field(zoneTarget ?? timeInZone, 'max_heart_rate', 11)?.value ?? NaN);
+      const hasMaxBoundary = Number.isFinite(maxHr) && boundaries.at(-1) === maxHr;
+      const zoneCount = boundaries.length - (hasMaxBoundary ? 1 : 0);
+      const timeUnit = timeField?.units?.toLowerCase();
+      const asSeconds = (value: number) => timeUnit === 's' || timeUnit === 'sec' || timeUnit === 'seconds'
+        ? value
+        : value / 1000;
+      if (zoneCount > 0 && timeValues.length >= zoneCount + 1) {
+        const belowSeconds = asSeconds(timeValues[0]);
+        const totalSeconds = timeValues.reduce((sum, value) => sum + asSeconds(value), 0);
+        const pct = (seconds: number) => totalSeconds > 0 ? Math.round(seconds / totalSeconds * 1000) / 10 : 0;
+        const zones = Array.from({ length: zoneCount }, (_, index) => {
+          const seconds = asSeconds(timeValues[index + 1] ?? 0) +
+            (index === zoneCount - 1
+              ? timeValues.slice(zoneCount + 1).reduce((sum, value) => sum + asSeconds(value), 0)
+              : 0);
+          return {
+            zone: index + 1,
+            lower_bpm: boundaries[index],
+            upper_bpm: index + 1 < zoneCount ? boundaries[index + 1] - 1 : null,
+            seconds: Math.round(seconds * 10) / 10,
+            percent: pct(seconds),
+          };
+        });
+        heartRateZones = {
+          source: 'Garmin FIT time_in_zone',
+          calculation_method: field(zoneTarget ?? timeInZone, 'hr_calc_type', 10)?.value ?? null,
+          maximum_heart_rate_bpm: Number.isFinite(maxHr) ? maxHr : null,
+          below_zone_1: { upper_bpm: boundaries[0] - 1, seconds: Math.round(belowSeconds * 10) / 10, percent: pct(belowSeconds) },
+          zones,
+        };
+      }
+    }
     const page = records.slice(records_offset, records_offset + records_limit).map(values);
     const result = {
       date_local: run.start_time_local,
@@ -133,6 +184,7 @@ function buildServer(supabase: any) {
       fit_message_count: messages.length,
       sessions,
       laps,
+      heart_rate_zones: heartRateZones,
       other_messages: other,
       records_total: records.length,
       records_offset,
