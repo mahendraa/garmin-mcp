@@ -4,6 +4,9 @@ import { fromSupabaseUrl, withOAuthProtectedResource, withSupabase } from '@supa
 import { z } from 'zod';
 
 type Split = { km_index: number; split_sec: number };
+type FitField = { name: string; value: unknown; units?: string | null };
+type FitMessage = { type: string; fields: FitField[] };
+type ActivityDetail = { fit_data?: { messages?: FitMessage[] } };
 type Run = {
   activity_type: string;
   start_time_local: string;
@@ -85,6 +88,59 @@ function buildServer(supabase: any) {
     if (error) throw new Error(`Could not read runs for ${date}: ${error.message}`);
     const runs = (data ?? []) as Run[];
     return { content: [{ type: 'text', text: JSON.stringify({ date_local: date, count: runs.length, runs: runs.map(presentRun) }) }] };
+  });
+
+  server.registerTool('get_run_details', {
+    title: 'Get detailed run data',
+    description: 'Use for in-depth analysis of a run. With no date, gets the latest non-ignored run; with a date, gets the latest non-ignored run on that watch-local date. Returns decoded FIT session and lap fields with units, plus a page of timestamped sensor/GPS records. Fetch more pages by increasing records_offset until it reaches records_total.',
+    inputSchema: z.object({
+      date: z.string().refine(validLocalDate, 'Use a valid date in YYYY-MM-DD format').optional(),
+      records_offset: z.number().int().min(0).default(0),
+      records_limit: z.number().int().min(1).max(200).default(100),
+    }),
+    annotations: { readOnlyHint: true },
+  }, async ({ date, records_offset, records_limit }) => {
+    let query = supabase.from('activities')
+      .select('garmin_activity_id, start_time_local, activity_details(fit_data)')
+      .ilike('activity_type', '%running%')
+      .neq('import_state', 'ignored');
+    if (date) {
+      const nextDate = new Date(`${date}T00:00:00Z`);
+      nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+      const upper = nextDate.toISOString().slice(0, 10);
+      query = query.gte('start_time_local', `${date} 00:00:00`).lt('start_time_local', `${upper} 00:00:00`);
+    }
+    const { data, error } = await query.order('start_time_local', { ascending: false }).limit(1);
+    if (error) throw new Error(`Could not read detailed run: ${error.message}`);
+    const run = data?.[0];
+    if (!run) return { content: [{ type: 'text', text: JSON.stringify({ message: 'No non-ignored running activity is available.' }) }] };
+    const detail = (Array.isArray(run.activity_details) ? run.activity_details[0] : run.activity_details) as ActivityDetail | null;
+    const messages = detail?.fit_data?.messages ?? [];
+    const values = (message: FitMessage) => message.fields.map((field) => ({
+      name: field.name,
+      value: field.value,
+      ...(field.units ? { units: field.units } : {}),
+    }));
+    const records = messages.filter((message) => message.type === 'record');
+    const laps = messages.filter((message) => message.type === 'lap').map(values);
+    const sessions = messages.filter((message) => message.type === 'session').map(values);
+    const other = messages.filter((message) => !['record', 'lap', 'session'].includes(message.type));
+    const page = records.slice(records_offset, records_offset + records_limit).map(values);
+    const result = {
+      date_local: run.start_time_local,
+      garmin_activity_id: run.garmin_activity_id,
+      details_available: messages.length > 0,
+      fit_message_count: messages.length,
+      sessions,
+      laps,
+      other_messages: other,
+      records_total: records.length,
+      records_offset,
+      records_limit,
+      records: page,
+      next_records_offset: records_offset + page.length < records.length ? records_offset + page.length : null,
+    };
+    return { content: [{ type: 'text', text: JSON.stringify(result) }] };
   });
 
   server.registerTool('get_recent_runs', {
