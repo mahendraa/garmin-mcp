@@ -109,6 +109,12 @@ function buildServer(supabase: any) {
 
 const supabaseUrl = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
 if (!supabaseUrl) throw new Error('Set SUPABASE_URL before starting Garmin MCP.');
+const supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY
+  ?? process.env.SUPABASE_ANON_KEY
+  ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+if (!supabasePublishableKey) {
+  throw new Error('Set SUPABASE_PUBLISHABLE_KEY or SUPABASE_ANON_KEY before starting Garmin MCP.');
+}
 
 const mcpHandler = pipeline(
   [
@@ -116,7 +122,13 @@ const mcpHandler = pipeline(
       resourceServer: (request) => `${new URL(request.url).origin}/api/mcp`,
       authorizationServer: fromSupabaseUrl(supabaseUrl),
     }),
-    withSupabase({ auth: 'user' }),
+    withSupabase({
+      auth: 'user',
+      env: {
+        url: supabaseUrl,
+        publishableKeys: { default: supabasePublishableKey },
+      },
+    }),
   ],
   async (request, { supabase }) =>
     createMcpHandler(() => buildServer(supabase), {
