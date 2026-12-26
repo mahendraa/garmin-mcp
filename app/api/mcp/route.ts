@@ -131,7 +131,12 @@ const mcpHandler = pipeline(
 
 async function handleMcpRequest(request: Request) {
   try {
-    return await mcpHandler(request);
+    const response = await mcpHandler(request);
+    if (response.status >= 500) {
+      const responseBody = await response.clone().text();
+      console.error(`[MCP returned ${response.status}] ${responseBody.slice(0, 1500)}`);
+    }
+    return response;
   } catch (error) {
     const diagnostic = error instanceof Error
       ? `${error.name}: ${error.message}`
