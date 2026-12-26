@@ -120,7 +120,12 @@ const mcpHandler = pipeline(
   ],
   async (request, { supabase }) =>
     createMcpHandler(() => buildServer(supabase), {
-      onerror: (error) => console.error('MCP request failed', error),
+      onerror: (error) => {
+        const diagnostic = error instanceof Error
+          ? `${error.name}: ${error.message}`
+          : String(error);
+        console.error(`[MCP request failed] ${diagnostic}`);
+      },
     }).fetch(request),
 );
 
