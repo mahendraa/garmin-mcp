@@ -128,10 +128,11 @@ async function handleMcpRequest(request: Request) {
   try {
     return await mcpHandler(request);
   } catch (error) {
-    console.error('MCP middleware failed', error);
     const diagnostic = error instanceof Error
       ? `${error.name}: ${error.message}`
       : String(error);
+    // Emit a plain string so Vercel Runtime Logs capture the failure reliably.
+    console.error(`[MCP middleware failed] ${diagnostic}`);
     return Response.json(
       { error: 'MCP request failed.', diagnostic },
       { status: 500 },
