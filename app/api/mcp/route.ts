@@ -129,7 +129,13 @@ async function handleMcpRequest(request: Request) {
     return await mcpHandler(request);
   } catch (error) {
     console.error('MCP middleware failed', error);
-    return Response.json({ error: 'MCP request failed.' }, { status: 500 });
+    const diagnostic = error instanceof Error
+      ? `${error.name}: ${error.message}`
+      : String(error);
+    return Response.json(
+      { error: 'MCP request failed.', diagnostic },
+      { status: 500 },
+    );
   }
 }
 
