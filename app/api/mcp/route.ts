@@ -2,6 +2,7 @@ import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { pipeline } from '@supabase/middleware';
 import { fromSupabaseUrl, withOAuthProtectedResource, withSupabase } from '@supabase/server';
 import { z } from 'zod';
+import { summarizeRuns, summarizeMonths, type SummaryRun } from '../../../lib/run-summary';
 import { pageOtherMessages } from '../../../lib/fit-message-page';
 import { scopedActivities } from '../../../lib/supabase/runner-scope';
 
@@ -10,6 +11,7 @@ type FitField = { name: string; value: unknown; units?: string | null };
 type FitMessage = { type: string; fields: FitField[] };
 type ActivityDetail = { fit_data?: { messages?: FitMessage[] } };
 type Run = {
+  id?: string;
   activity_type: string;
   start_time_local: string;
   distance_m: number;
@@ -25,6 +27,7 @@ function presentRun(run: Run) {
   const durationSec = Number(run.duration_s);
   const splits = run.activity_splits ?? [];
   return {
+    activity_id: run.id ?? null,
     date_local: run.start_time_local,
     activity_type: run.activity_type,
     distance_km: Math.round(distanceKm * 100) / 100,
@@ -46,13 +49,43 @@ function validLocalDate(value: string) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+function nextLocalDate(date: string) {
+  const next = new Date(date + 'T00:00:00Z');
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+}
+
+const dateInput = z.string().refine(
+  (date) => validLocalDate(date) && date >= '1900-01-01' && date <= '9998-12-31',
+  'Use a valid date between 1900-01-01 and 9998-12-31',
+);
+const rangeInput = z.object({ start_date: dateInput, end_date: dateInput })
+  .refine(({ start_date, end_date }) => start_date <= end_date, 'Start date must precede or equal end date');
+
+async function readSummaryRows(supabase: any, start: string, end: string): Promise<SummaryRun[]> {
+  const rows: SummaryRun[] = [];
+  const size = 500;
+  for (let offset = 0; offset < 100000; offset += size) {
+    const { data, error } = await (await scopedActivities(supabase, 'id, start_time_local, distance_m, duration_s')).query
+      .ilike('activity_type', '%running%').neq('import_state', 'ignored')
+      .gte('start_time_local', start + ' 00:00:00').lt('start_time_local', nextLocalDate(end) + ' 00:00:00')
+      .order('start_time_local', { ascending: true }).order('id', { ascending: true })
+      .range(offset, offset + size - 1);
+    if (error) throw new Error('Could not read run summary.');
+    const page = (data ?? []) as SummaryRun[];
+    rows.push(...page);
+    if (page.length < size) return rows;
+  }
+  throw new Error('Summary exceeds the safety limit. Use a smaller date range.');
+}
+
 function buildServer(supabase: any) {
   const server = new McpServer({
     name: 'Garmin Run Assessment',
     version: '1.0.0',
   });
 
-  const selectRun = 'activity_type, start_time_local, distance_m, duration_s, avg_hr, max_hr, import_state, activity_splits(km_index, split_sec)';
+  const selectRun = 'id, activity_type, start_time_local, distance_m, duration_s, avg_hr, max_hr, import_state, activity_splits(km_index, split_sec)';
 
   server.registerTool('get_latest_run', {
     title: 'Get latest run',
@@ -211,6 +244,57 @@ function buildServer(supabase: any) {
     if (error) throw new Error(`Could not read recent runs.`);
     const runs = (data ?? []) as Run[];
     return { content: [{ type: 'text', text: JSON.stringify({ count: runs.length, runs: runs.map(presentRun) }) }] };
+  });
+
+  server.registerTool('get_runs_by_date_range', {
+    title: 'Get runs by date range',
+    description: 'Retrieve your non-ignored runs between inclusive watch-local dates. Use next_offset to fetch subsequent pages.',
+    inputSchema: z.object({
+      start_date: dateInput, end_date: dateInput,
+      offset: z.number().int().min(0).default(0),
+      limit: z.number().int().min(1).max(200).default(50),
+    }).refine(({ start_date, end_date }) => start_date <= end_date, 'Invalid date range'),
+    annotations: { readOnlyHint: true },
+  }, async ({ start_date, end_date, offset, limit }) => {
+    const { data, error } = await (await scopedActivities(supabase, selectRun)).query
+      .ilike('activity_type', '%running%').neq('import_state', 'ignored')
+      .gte('start_time_local', start_date + ' 00:00:00').lt('start_time_local', nextLocalDate(end_date) + ' 00:00:00')
+      .order('start_time_local', { ascending: true }).order('id', { ascending: true })
+      .range(offset, offset + limit);
+    if (error) throw new Error('Could not read runs for the date range.');
+    const rows = (data ?? []) as Run[];
+    const more = rows.length > limit;
+    return { content: [{ type: 'text', text: JSON.stringify({
+      start_date, end_date, count: Math.min(rows.length, limit),
+      runs: rows.slice(0, limit).map(presentRun), next_offset: more ? offset + limit : null,
+    }) }] };
+  });
+
+  server.registerTool('get_monthly_run_summary', {
+    title: 'Get monthly run summaries',
+    description: 'Summarize your non-ignored runs by watch-local month over an inclusive date range. Includes pending and imported runs. Pace is weighted by distance.',
+    inputSchema: rangeInput,
+    annotations: { readOnlyHint: true },
+  }, async ({ start_date, end_date }) => {
+    const rows = await readSummaryRows(supabase, start_date, end_date);
+    return { content: [{ type: 'text', text: JSON.stringify({
+      start_date, end_date, totals: summarizeRuns(rows), months: summarizeMonths(rows),
+    }) }] };
+  });
+
+  server.registerTool('get_yearly_run_summary', {
+    title: 'Get yearly run summary',
+    description: 'Summarize your non-ignored runs for a watch-local calendar year and compare with the previous full calendar year.',
+    inputSchema: z.object({ year: z.number().int().min(1901).max(9998) }),
+    annotations: { readOnlyHint: true },
+  }, async ({ year }) => {
+    const rows = await readSummaryRows(supabase, (year - 1) + '-01-01', year + '-12-31');
+    const current = rows.filter((r) => r.start_time_local.startsWith(year + '-'));
+    const previous = rows.filter((r) => r.start_time_local.startsWith((year - 1) + '-'));
+    return { content: [{ type: 'text', text: JSON.stringify({
+      year, current: summarizeRuns(current), previous_year: year - 1,
+      previous: summarizeRuns(previous), months: summarizeMonths(current),
+    }) }] };
   });
 
   return server;
