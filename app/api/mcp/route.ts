@@ -2,6 +2,7 @@ import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { pipeline } from '@supabase/middleware';
 import { fromSupabaseUrl, withOAuthProtectedResource, withSupabase } from '@supabase/server';
 import { z } from 'zod';
+import { scopedActivities } from '../../../lib/supabase/runner-scope';
 
 type Split = { km_index: number; split_sec: number };
 type FitField = { name: string; value: unknown; units?: string | null };
@@ -58,8 +59,7 @@ function buildServer(supabase: any) {
     inputSchema: z.object({}),
     annotations: { readOnlyHint: true },
   }, async () => {
-    const { data, error } = await supabase.from('activities')
-      .select(selectRun)
+    const { data, error } = await (await scopedActivities(supabase, selectRun)).query
       .ilike('activity_type', '%running%')
       .neq('import_state', 'ignored')
       .order('start_time_local', { ascending: false })
@@ -78,8 +78,7 @@ function buildServer(supabase: any) {
     const nextDate = new Date(`${date}T00:00:00Z`);
     nextDate.setUTCDate(nextDate.getUTCDate() + 1);
     const upper = nextDate.toISOString().slice(0, 10);
-    const { data, error } = await supabase.from('activities')
-      .select(selectRun)
+    const { data, error } = await (await scopedActivities(supabase, selectRun)).query
       .ilike('activity_type', '%running%')
       .neq('import_state', 'ignored')
       .gte('start_time_local', `${date} 00:00:00`)
@@ -100,8 +99,7 @@ function buildServer(supabase: any) {
     }),
     annotations: { readOnlyHint: true },
   }, async ({ date, records_offset, records_limit }) => {
-    let query = supabase.from('activities')
-      .select('garmin_activity_id, start_time_local, activity_details(fit_data)')
+    let query = (await scopedActivities(supabase, 'garmin_activity_id, start_time_local, activity_details(fit_data)')).query
       .ilike('activity_type', '%running%')
       .neq('import_state', 'ignored');
     if (date) {
@@ -201,8 +199,7 @@ function buildServer(supabase: any) {
     inputSchema: z.object({ limit: z.number().int().min(1).max(60).default(14) }),
     annotations: { readOnlyHint: true },
   }, async ({ limit }) => {
-    const { data, error } = await supabase.from('activities')
-      .select(selectRun)
+    const { data, error } = await (await scopedActivities(supabase, selectRun)).query
       .ilike('activity_type', '%running%')
       .neq('import_state', 'ignored')
       .order('start_time_local', { ascending: false })
