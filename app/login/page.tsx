@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { safeRedirect } from '@/lib/safe-redirect';
 import { createClient } from '@/lib/supabase/client';
 
 export default function LoginPage() {
@@ -20,7 +21,7 @@ export default function LoginPage() {
       return;
     }
     const next = new URLSearchParams(window.location.search).get('next');
-    window.location.replace(next && next.startsWith('/') && !next.startsWith('//') ? next : '/');
+    window.location.replace(safeRedirect(next, window.location.origin));
   }
 
   return (

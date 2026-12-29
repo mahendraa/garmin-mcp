@@ -69,7 +69,7 @@ export default function ConsentPage() {
           <>
             <p><strong>{details.client.name || 'An AI client'}</strong> is requesting access to your Garmin run data.</p>
             {details.client.description && <p className="muted">{details.client.description}</p>}
-            <p>It can read run summaries, duration, pace, heart rate, and available per-kilometre splits. It cannot edit or delete tracker data.</p>
+            <p>The Garmin MCP can read your run summaries, heart rate, splits, detailed sensor and training data, and available GPS coordinates. Only connect a client you trust. Supabase permissions may allow additional access until database restrictions are configured.</p>
             <p><strong>Requested scopes:</strong> {details.scope || 'account access'}</p>
             <p className="muted" style={{ overflowWrap: 'anywhere' }}>Return address: {details.redirect_uri}</p>
             <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>

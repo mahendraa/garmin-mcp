@@ -2,6 +2,7 @@ import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { pipeline } from '@supabase/middleware';
 import { fromSupabaseUrl, withOAuthProtectedResource, withSupabase } from '@supabase/server';
 import { z } from 'zod';
+import { pageOtherMessages } from '../../../lib/fit-message-page';
 import { scopedActivities } from '../../../lib/supabase/runner-scope';
 
 type Split = { km_index: number; split_sec: number };
@@ -64,7 +65,7 @@ function buildServer(supabase: any) {
       .neq('import_state', 'ignored')
       .order('start_time_local', { ascending: false })
       .limit(1);
-    if (error) throw new Error(`Could not read latest run: ${error.message}`);
+    if (error) throw new Error(`Could not read latest run.`);
     const run = (data ?? [])[0] as Run | undefined;
     return { content: [{ type: 'text', text: JSON.stringify(run ? presentRun(run) : { message: 'No non-ignored running activities are available.' }) }] };
   });
@@ -84,21 +85,24 @@ function buildServer(supabase: any) {
       .gte('start_time_local', `${date} 00:00:00`)
       .lt('start_time_local', `${upper} 00:00:00`)
       .order('start_time_local', { ascending: true });
-    if (error) throw new Error(`Could not read runs for ${date}: ${error.message}`);
+    if (error) throw new Error(`Could not read runs for the requested date.`);
     const runs = (data ?? []) as Run[];
     return { content: [{ type: 'text', text: JSON.stringify({ date_local: date, count: runs.length, runs: runs.map(presentRun) }) }] };
   });
 
   server.registerTool('get_run_details', {
     title: 'Get detailed run data',
-    description: 'Use for in-depth analysis of a run. With no date, gets the latest non-ignored run; with a date, gets the latest non-ignored run on that watch-local date. Returns decoded FIT session and lap fields with units, Garmin HR time-in-zone data and thresholds when present, plus a page of timestamped sensor/GPS records. Fetch more pages by increasing records_offset until it reaches records_total.',
+    description: 'Use for in-depth analysis of a run. With no date, gets the latest non-ignored run; with a date, gets the latest non-ignored run on that watch-local date. Returns decoded FIT session and lap fields with units, Garmin HR time-in-zone data and thresholds when present, plus a page of timestamped sensor/GPS records. Fetch more pages by increasing records_offset until it reaches records_total. Other FIT messages are summarized by type by default. Set include_other_messages to true to page through them.',
     inputSchema: z.object({
       date: z.string().refine(validLocalDate, 'Use a valid date in YYYY-MM-DD format').optional(),
       records_offset: z.number().int().min(0).default(0),
       records_limit: z.number().int().min(1).max(200).default(100),
+      include_other_messages: z.boolean().default(false),
+      other_offset: z.number().int().min(0).default(0),
+      other_limit: z.number().int().min(1).max(50).default(25),
     }),
     annotations: { readOnlyHint: true },
-  }, async ({ date, records_offset, records_limit }) => {
+  }, async ({ date, records_offset, records_limit, include_other_messages, other_offset, other_limit }) => {
     let query = (await scopedActivities(supabase, 'garmin_activity_id, start_time_local, activity_details(fit_data)')).query
       .ilike('activity_type', '%running%')
       .neq('import_state', 'ignored');
@@ -109,7 +113,7 @@ function buildServer(supabase: any) {
       query = query.gte('start_time_local', `${date} 00:00:00`).lt('start_time_local', `${upper} 00:00:00`);
     }
     const { data, error } = await query.order('start_time_local', { ascending: false }).limit(1);
-    if (error) throw new Error(`Could not read detailed run: ${error.message}`);
+    if (error) throw new Error(`Could not read detailed run.`);
     const run = data?.[0];
     if (!run) return { content: [{ type: 'text', text: JSON.stringify({ message: 'No non-ignored running activity is available.' }) }] };
     const detail = (Array.isArray(run.activity_details) ? run.activity_details[0] : run.activity_details) as ActivityDetail | null;
@@ -183,7 +187,7 @@ function buildServer(supabase: any) {
       sessions,
       laps,
       heart_rate_zones: heartRateZones,
-      other_messages: other,
+      ...pageOtherMessages(other, include_other_messages, other_offset, other_limit),
       records_total: records.length,
       records_offset,
       records_limit,
@@ -204,7 +208,7 @@ function buildServer(supabase: any) {
       .neq('import_state', 'ignored')
       .order('start_time_local', { ascending: false })
       .limit(limit);
-    if (error) throw new Error(`Could not read recent runs: ${error.message}`);
+    if (error) throw new Error(`Could not read recent runs.`);
     const runs = (data ?? []) as Run[];
     return { content: [{ type: 'text', text: JSON.stringify({ count: runs.length, runs: runs.map(presentRun) }) }] };
   });
@@ -237,11 +241,8 @@ const mcpHandler = pipeline(
   ],
   async (request, { supabase }) =>
     createMcpHandler(() => buildServer(supabase), {
-      onerror: (error) => {
-        const diagnostic = error instanceof Error
-          ? `${error.name}: ${error.message}`
-          : String(error);
-        console.error(`[MCP request failed] ${diagnostic}`);
+      onerror: () => {
+        console.error('[MCP request failed]');
       },
     }).fetch(request),
 );
@@ -249,21 +250,11 @@ const mcpHandler = pipeline(
 async function handleMcpRequest(request: Request) {
   try {
     const response = await mcpHandler(request);
-    if (response.status >= 500) {
-      const responseBody = await response.clone().text();
-      console.error(`[MCP returned ${response.status}] ${responseBody.slice(0, 1500)}`);
-    }
+    if (response.status >= 500) console.error('[MCP server error]', response.status);
     return response;
-  } catch (error) {
-    const diagnostic = error instanceof Error
-      ? `${error.name}: ${error.message}`
-      : String(error);
-    // Emit a plain string so Vercel Runtime Logs capture the failure reliably.
-    console.error(`[MCP middleware failed] ${diagnostic}`);
-    return Response.json(
-      { error: 'MCP request failed.', diagnostic },
-      { status: 500 },
-    );
+  } catch {
+    console.error('[MCP middleware failed]');
+    return Response.json({ error: 'MCP request failed.' }, { status: 500 });
   }
 }
 
