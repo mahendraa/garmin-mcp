@@ -59,11 +59,9 @@ Read-only metadata queries were executed with transaction read-only mode enforce
 - Worker policies are assigned to garmin_sync, separate from authenticated.
 - Several public security-definer functions are executable by authenticated. None of the inspected function definitions contained a client_id check. This does not establish exploitability. Review authorization and effects of each callable function, including admin functions, before deployment.
 
-## Draft migration
+## Current migration pair
 
-The adjacent release-2-proposed-rls.sql is a review draft only. It restricts writes to the six reviewed tables for all OAuth client tokens, while preserving direct session policies. Other OAuth integrations may be affected. It does not protect security-definer RPCs, other tables or privileged service roles. Review and test those paths separately before treating OAuth access as read-only.
-
-Rollback in staging by dropping only the new direct_session_insert, direct_session_update and direct_session_delete policies for each reviewed table. Capture existing policy definitions before any approved deployment. Disabling restrictions in production can reopen writes, so suspend OAuth access first if necessary.
+Use release-2-production-rollout.sql and release-2-production-rollback.sql together under release-2-rollout-checklist.md. The original component drafts are historical references and local fixture inputs. The paired rollout captures target metadata before any policy changes. Rolling back only the write policies would leave a mixed security state.
 
 ## Extended review and local validation
 
@@ -77,7 +75,7 @@ The table policy and RPC drafts passed synthetic PostgreSQL 16 tests in disposab
 
 1. Compare live function definitions, grants and policies with the drafts before applying. The RPC draft contains full function definitions captured during the review and could overwrite later changes.
 2. Review other OAuth integrations. The proposed policies deny writes for all OAuth clients, including clients unrelated to Garmin.
-3. Apply both drafts together in a controlled staging migration after approval. Check all exposed schemas, views, RPCs and new tables for additional access paths.
+3. Use the full paired rehearsal in staging. Check all exposed schemas, views, RPCs and new tables for additional access paths.
 4. Test real OAuth tokens against REST writes and administrative RPCs, direct tracker sessions against normal workflows, and worker ingestion. Verify personal MCP reads and coach isolation.
 5. Capture the previous function definitions and ACLs for rollback as well as existing policies. Restore only through an approved change. Suspend OAuth access if rollback would reopen writes.
 
@@ -90,4 +88,6 @@ cat tests/sql/rls-fixture.sql docs/release-2-proposed-rls.sql tests/sql/rls-asse
 cat tests/sql/rpc-fixture.sql docs/release-2-proposed-rpc-guards.sql tests/sql/rpc-assertions.sql | psql -X -v ON_ERROR_STOP=1
 ```
 
-No production SQL was applied. No staging Supabase project was identified, so real-token validation remains outstanding.
+## Production rollback preparation
+
+The complete transaction pair covers 48 policies, 11 function definitions, changed execution permissions, table grants and default privileges. Its staging rehearsal passed. See release-2-staging-setup.md for the test limitations and release-2-rollout-checklist.md for the independent backup, drift checks, OAuth containment and approval gates. The older PostgreSQL 16 fixtures do not exercise MAINTAIN or the new rollback. No production access was used for this rehearsal.
