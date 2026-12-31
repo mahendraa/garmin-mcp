@@ -125,9 +125,10 @@ function buildServer(supabase: any) {
 
   server.registerTool('get_run_details', {
     title: 'Get detailed run data',
-    description: 'Use for in-depth analysis of a run. With no date, gets the latest non-ignored run; with a date, gets the latest non-ignored run on that watch-local date. Returns decoded FIT session and lap fields with units, Garmin HR time-in-zone data and thresholds when present, plus a page of timestamped sensor/GPS records. Fetch more pages by increasing records_offset until it reaches records_total. Other FIT messages are summarized by type by default. Set include_other_messages to true to page through them.',
+    description: 'Use for in-depth analysis of a run. Pass an activity_id from a run listing to select an exact run, even when multiple runs share a date. With only a date, gets the latest non-ignored run on that watch-local date. With neither, gets the latest non-ignored run. If both are supplied, the activity must match the date. Returns decoded FIT session and lap fields with units, Garmin HR time-in-zone data and thresholds when present, plus a page of timestamped sensor/GPS records. Fetch more pages by increasing records_offset until it reaches records_total. Other FIT messages are summarized by type by default. Set include_other_messages to true to page through them.',
     inputSchema: z.object({
       date: z.string().refine(validLocalDate, 'Use a valid date in YYYY-MM-DD format').optional(),
+      activity_id: z.uuid().optional().describe('Activity UUID from latest, recent, date or date-range run results'),
       records_offset: z.number().int().min(0).default(0),
       records_limit: z.number().int().min(1).max(200).default(100),
       include_other_messages: z.boolean().default(false),
@@ -135,17 +136,18 @@ function buildServer(supabase: any) {
       other_limit: z.number().int().min(1).max(50).default(25),
     }),
     annotations: { readOnlyHint: true },
-  }, async ({ date, records_offset, records_limit, include_other_messages, other_offset, other_limit }) => {
-    let query = (await scopedActivities(supabase, 'garmin_activity_id, start_time_local, activity_details(fit_data)')).query
+  }, async ({ date, activity_id, records_offset, records_limit, include_other_messages, other_offset, other_limit }) => {
+    let query = (await scopedActivities(supabase, 'id, garmin_activity_id, start_time_local, activity_details(fit_data)')).query
       .ilike('activity_type', '%running%')
       .neq('import_state', 'ignored');
+    if (activity_id) query = query.eq('id', activity_id);
     if (date) {
       const nextDate = new Date(`${date}T00:00:00Z`);
       nextDate.setUTCDate(nextDate.getUTCDate() + 1);
       const upper = nextDate.toISOString().slice(0, 10);
       query = query.gte('start_time_local', `${date} 00:00:00`).lt('start_time_local', `${upper} 00:00:00`);
     }
-    const { data, error } = await query.order('start_time_local', { ascending: false }).limit(1);
+    const { data, error } = await query.order('start_time_local', { ascending: false }).order('id', { ascending: false }).limit(1);
     if (error) throw new Error(`Could not read detailed run.`);
     const run = data?.[0];
     if (!run) return { content: [{ type: 'text', text: JSON.stringify({ message: 'No non-ignored running activity is available.' }) }] };
@@ -214,6 +216,7 @@ function buildServer(supabase: any) {
     const page = records.slice(records_offset, records_offset + records_limit).map(values);
     const result = {
       date_local: run.start_time_local,
+      activity_id: run.id,
       garmin_activity_id: run.garmin_activity_id,
       details_available: messages.length > 0,
       fit_message_count: messages.length,

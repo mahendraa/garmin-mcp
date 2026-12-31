@@ -9,7 +9,7 @@ Standalone read-only MCP server for assessing Garmin runs from ChatGPT and Claud
 - `get_recent_runs`: up to 60 recent runs for comparison.
 - `get_run_details`: decoded session/lap fields and paginated timestamped FIT records for detailed analysis.
 
-Summary tools return distance, duration, calculated average pace, heart rate, review state, and per-km splits when stored. `get_run_details` returns decoded FIT fields and units, including laps, Garmin HR time-in-zone data when present, and timestamped records; use its offsets to page through larger activities. It does not write to the database. Ignored runs are excluded. A `new` review state means the activity is still waiting in Running Tracker's review panel.
+Summary tools return distance, duration, calculated average pace, heart rate, review state, and per-km splits when stored. `get_run_details` returns decoded FIT fields and units, including laps, Garmin HR time-in-zone data when present, and timestamped records; pass the `activity_id` UUID from a run listing to select an exact run or use a date to select that day’s latest run. Use its offsets to page through larger activities. It does not write to the database. Ignored runs are excluded. A `new` review state means the activity is still waiting in Running Tracker's review panel.
 
 ## Local setup
 
