@@ -2,6 +2,14 @@
 
 **Release 2 is complete in production.** The approved transaction committed on 2 January 2027. The production smoke tests, ingestion test and final health check passed.
 
+## Final production summary — 2 January 2027
+
+- **Garmin MCP.** Exact run lookup by `activity_id` is live on Vercel from commit `0f6a94d`. ChatGPT and Claude each selected the correct runs by UUID when two runs shared a watch-local date. Release 2 enforces owner-only OAuth reads and denies OAuth writes.
+- **Running Tracker.** The existing web app and on-demand Garmin sync are live. The standalone Garmin Personal API validation tooling passed live API and synthetic FIT checks and was published to GitHub as `fac0e6c`.
+- **Garmin Worker.** The recovery and health-monitoring update in `fe5647e` is live in the scheduled Cloud Run job and the continuous Docker worker. Both completed production syncs without duplicates, and all 34 requests in the queue were complete at the post-deployment check.
+
+**Deferred.** Running Tracker mobile development, restoring self-service account deletion in production, and publishing the user guide.
+
 ## Verification recorded on 31 December 2026
 
 On 31 December 2026, a read-only export of production PostgreSQL 17.12 and a separate role export without password hashes restored successfully into a network-isolated local Supabase PostgreSQL 17 container. Verification found 12 tracker tables, 56 RLS policies, 1,004 activities, 56 Auth users, two OAuth registrations and the garmin_sync role. Both archives are stored together in a private local directory. Supabase Storage file contents are outside the database export.
